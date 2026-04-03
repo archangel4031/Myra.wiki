@@ -1,5 +1,3 @@
-## What This Plugin Is For
-
 Myra is a helper layer on top of Unreal's Gameplay Ability System. It is designed so a user can do most setup in Blueprint and data assets instead of hand-writing the usual GAS boilerplate.
 
 The plugin gives you:
