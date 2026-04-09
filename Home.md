@@ -23,7 +23,7 @@ My primary milestone for a stable release is to reduce that "vibe-coded" metric 
 
 ### ⚠️ Disclaimer
 Until I reach my production-ready milestone:
-**PLEASE USE WITH CAUTION.** Expect bugs, structural shifts, and breaking changes. We highly recommend *not* using this in a commercial or shipping project just yet.
+**PLEASE USE WITH CAUTION.** Expect bugs, structural shifts, and breaking changes. I highly recommend *not* using this in a commercial or shipping project just yet.
 
 ---
 
