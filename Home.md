@@ -1,6 +1,6 @@
 # 🌟 Welcome to the MyraStarter Wiki!
 
-MyraStarter is a project built on **Unreal Engine 5.7** using the **Myra Plugin** (formerly GAS Associate). Myra is a lightweight Gameplay Ability System (GAS) helper layer inspired by the Lyra Starter Game, designed to make GAS setup easier and more accessible for beginners.
+MyraStarter is a project built on **Unreal Engine 5.7** using the **Myra Plugin**. Myra is a lightweight Gameplay Ability System (GAS) helper layer inspired by the Lyra Starter Game, designed to make GAS setup easier and more accessible for beginners.
 
 ---
 
@@ -40,7 +40,7 @@ MyraStarter is a project built on **Unreal Engine 5.7** using the **Myra Plugin*
 | [10 - Creating Attribute Sets](10-Creating-Attribute-Sets) | Managing character stats and attributes |
 | [11 - Creating Damage and Healing Effects](11-Creating-Damage-Healing-Effects) | Building gameplay effects for combat |
 | [12 - Linking PlayerState and Character](12-Linking-PlayerState-Character) | Proper setup for client-server architecture |
-| [13 - Character Data Pawn Extension](13-Character-Data-Pawn-Extension) | Optional workflow for character configuration |
+| [13 - Pawn Data Extension](13-Character-Data-Pawn-Extension) | Optional workflow for character configuration |
 | [14 - Single-Player AI Setup](14-Single-Player-AI-Setup) | Using GAS with AI controllers |
 | [15 - Reading Attributes and Updating UI](15-Reading-Attributes-Updating-UI) | Displaying health, mana, and other stats |
 | [16 - Triggering Death Properly](16-Triggering-Death-Properly) | Handling character death in GAS |

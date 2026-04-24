@@ -47,7 +47,7 @@ Myra.
     └── Dead
 ```
 
-> **Important**: Do not modify the native tag hierarchy manually. Use the plugin's tag management system.
+> **Important**: Do not modify the native tag hierarchy manually. Use the plugin's tag management system. Or add your own Tags as needed.
 
 ---
 
@@ -130,7 +130,7 @@ Since Myra is in alpha, be prepared for:
 When reporting bugs, include:
 
 1. **UE Version**: 5.7
-2. **Myra Version**: Alpha version number
+2. **Myra Version**: Alpha
 3. **Steps to reproduce**
 4. **Expected vs actual behavior**
 5. **Screenshots/videos** if applicable

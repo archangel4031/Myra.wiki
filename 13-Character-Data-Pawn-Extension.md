@@ -1,31 +1,31 @@
-# 13 - Optional Workflow: Character Data Pawn Extension Component
+# 13 - Optional Workflow: Pawn Data Extension Component
 
-This page covers the optional `MyraCharacterData` and `MyraPawnExtensionComponent` workflow for data-driven character configuration.
+This page covers the optional `MyraPawnData` and `MyraPawnExtensionComponent` workflow for data-driven pawn configuration.
 
 ---
 
 ## Overview
 
-Myra provides an **optional** workflow for defining characters through Data Assets instead of hardcoding setup in Blueprints.
+Myra provides an **optional** workflow for defining pawns through Data Assets instead of hardcoding setup in Blueprints.
 
 ### Components
 
 | Component | Purpose |
 |-----------|---------|
-| `UMyraCharacterData` | Data Asset defining a character's configuration |
-| `UMyraPawnExtensionComponent` | Component that applies CharacterData to a Pawn/Character |
+| `UMyraPawnData` | Data Asset defining a pawn's configuration |
+| `UMyraPawnExtensionComponent` | Component that applies PawnData to a Pawn/Character |
 
-> **Note**: This workflow is **optional**. You can set up characters manually if you prefer.
+> **Note**: This workflow is **optional**. You can set up pawns manually if you prefer.
 
 ---
 
 ## When to Use This Workflow
 
-### Use CharacterData If:
+### Use PawnData If:
 
-- ✅ You have **multiple playable characters**
-- ✅ You want **data-driven design** (easy to swap/load characters)
-- ✅ You want **centralized configuration** (one asset per character)
+- ✅ You have **multiple playable pawns**
+- ✅ You want **data-driven design** (easy to swap/load pawns)
+- ✅ You want **centralized configuration** (one asset per pawn)
 - ✅ You're building a **class/loadout system**
 
 ### Skip This Workflow If:
@@ -37,33 +37,29 @@ Myra provides an **optional** workflow for defining characters through Data Asse
 
 ---
 
-## Step 1: Create a MyraCharacterData Asset
+## Step 1: Create a MyraPawnData Asset
 
 1. In the Content Browser, right-click → **Miscellaneous > Data Asset**
-2. Select class: `MyraCharacterData`
-3. Name it (e.g., `DA_CharacterData_Warrior`, `DA_CharacterData_Mage`)
+2. Select class: `MyraPawnData`
+3. Name it (e.g., `DA_PawnData_Warrior`, `DA_PawnData_Mage`)
 4. Double-click to open the Data Asset editor
 
 ---
 
-## Step 2: Configure Character Data
+## Step 2: Configure Pawn Data
 
 ### Available Fields
 
 | Field | Type | Description | Example |
 |-------|------|-------------|---------|
-| **Mesh** | SkeletalMesh | Character's visual mesh | `SK_Warrior` |
-| **Animation Blueprint** | AnimBlueprint | Character's animation logic | `ABP_Warrior` |
 | **Starting Ability Sets** | Array<MyraAbilitySet> | AbilitySets to grant on spawn | `DA_AbilitySet_WarriorCombat` |
 | **Starting Attribute Effects** | Array<GameplayEffect> | Effects to initialize attributes | `GE_InitializeWarriorStats` |
-| **Movement Speed** | Float | Base movement speed | `600.0` |
 
-### Example: Warrior Character Data
+
+### Example: Warrior Pawn Data
 
 ```
-DA_CharacterData_Warrior
-  ├── Mesh: SK_Warrior
-  ├── Animation BP: ABP_Warrior
+DA_PawnData_Warrior
   ├── Starting Ability Sets:
   │   ├── DA_AbilitySet_WarriorMelee
   │   └── DA_AbilitySet_WarriorDefensive
@@ -73,15 +69,12 @@ DA_CharacterData_Warrior
   │         ├── MaxHealth: 150
   │         ├── AttackPower: 60
   │         └── Defense: 40
-  └── Movement Speed: 600.0
 ```
 
-### Example: Mage Character Data
+### Example: Mage Pawn Data
 
 ```
-DA_CharacterData_Mage
-  ├── Mesh: SK_Mage
-  ├── Animation BP: ABP_Mage
+DA_PawnData_Mage
   ├── Starting Ability Sets:
   │   ├── DA_AbilitySet_MageSpells
   │   └── DA_AbilitySet_MageUtility
@@ -92,7 +85,6 @@ DA_CharacterData_Mage
   │         ├── Mana: 200
   │         ├── MaxMana: 200
   │         └── MagicPower: 80
-  └── Movement Speed: 550.0
 ```
 
 ---
@@ -106,17 +98,19 @@ DA_CharacterData_Mage
 3. Search for and add `MyraPawnExtensionComponent`
 4. Name it (e.g., `PawnExtension`)
 
+> **Note**: It is present by default on MyraCharacter.
+
 ---
 
-## Step 4: Apply CharacterData at Runtime
+## Step 4: Apply PawnData at Runtime
 
 ### On Character Spawn
 
 ```
 Event BeginPlay (Character)
   └── Get MyraPawnExtensionComponent
-  └── Apply Character Data
-        └── Character Data: DA_CharacterData_Warrior
+  └── Apply Pawn Data
+        └── Pawn Data: DA_PawnData_Warrior
 ```
 
 ### Dynamic Character Swapping
@@ -124,20 +118,18 @@ Event BeginPlay (Character)
 ```
 (Class Change Triggered)
   └── Get MyraPawnExtensionComponent
-  └── Remove Current Character Data
-  └── Apply New Character Data
-        └── Character Data: DA_CharacterData_Mage
-  └── Update mesh, abilities, stats automatically
+  └── Remove Current Pawn Data
+  └── Apply New Pawn Data
+        └── Pawn Data: DA_PawnData_Mage
+  └── Update abilities, stats automatically
 ```
 
 ---
 
-## What Happens When You Apply CharacterData?
+## What Happens When You Apply PawnData?
 
 The `MyraPawnExtensionComponent` handles:
 
-1. **Mesh Swap**: Sets the Character's mesh to the one in CharacterData
-2. **Animation BP**: Assigns the animation blueprint
 3. **Ability Sets**: Grants all starting ability sets
 4. **Attribute Effects**: Applies initialization effects
 5. **Movement Speed**: Updates the Character's movement settings
@@ -145,14 +137,11 @@ The `MyraPawnExtensionComponent` handles:
 ### Internal Flow
 
 ```
-Apply CharacterData
-  └── Set SkeletalMesh
-  └── Set AnimBP
+Apply PawnData
   └── For each AbilitySet:
         └── Grant Ability Set
   └── For each Attribute Effect:
         └── Apply Gameplay Effect
-  └── Set Movement Speed
 ```
 
 ---
@@ -161,13 +150,11 @@ Apply CharacterData
 
 ### Centralized Configuration
 
-All character data in **one asset**:
+All pawn data in **one asset**:
 
 ```
-DA_CharacterData_Warrior
-  ├── Visual: Mesh, AnimBP
+DA_PawnData_Warrior
   ├── Gameplay: AbilitySets, Attribute Effects
-  └── Movement: Speed
 ```
 
 ### Easy Character Swapping
@@ -175,8 +162,8 @@ DA_CharacterData_Warrior
 Change characters by swapping one Data Asset:
 
 ```
-Remove DA_CharacterData_Warrior
-Apply DA_CharacterData_Mage
+Remove DA_PawnData_Warrior
+Apply DA_PawnData_Mage
 → Everything updates automatically
 ```
 
@@ -185,9 +172,9 @@ Apply DA_CharacterData_Mage
 Add new characters by creating new Data Assets:
 
 ```
-DA_CharacterData_Archer
-DA_CharacterData_Rogue
-DA_CharacterData_Paladin
+DA_PawnData_Archer
+DA_PawnData_Rogue
+DA_PawnData_Paladin
 ```
 
 No Blueprint code changes required.
@@ -207,11 +194,8 @@ No Blueprint code changes required.
 
 ```
 Character BeginPlay
-  └── Set Mesh manually
-  └── Set AnimBP manually
   └── Grant AbilitySets manually
   └── Apply stat effects manually
-  └── Set movement speed manually
 ```
 
 This is more work upfront but gives you full control.
@@ -222,19 +206,19 @@ This is more work upfront but gives you full control.
 
 ### Setup
 
-Create CharacterData for each character:
+Create PawnData for each character:
 
 ```
-DA_CharacterData_Warrior
-DA_CharacterData_Mage
-DA_CharacterData_Archer
+DA_PawnData_Warrior
+DA_PawnData_Mage
+DA_PawnData_Archer
 ```
 
 ### Character Selection Screen
 
 ```
 (Player selects character)
-  └── Store selected CharacterData
+  └── Store selected PawnData
   └── Start level with that data
 ```
 
@@ -243,7 +227,7 @@ DA_CharacterData_Archer
 ```
 Character BeginPlay
   └── Get MyraPawnExtensionComponent
-  └── Apply SelectedCharacterData
+  └── Apply SelectedPawnData
 ```
 
 ---
@@ -252,19 +236,16 @@ Character BeginPlay
 
 | Problem | Cause | Solution |
 |---------|-------|----------|
-| Mesh doesn't change | Wrong mesh reference | Verify SkeletalMesh is valid |
-| Abilities not granted | CharacterData not applied | Ensure `Apply` function is called |
-| Attributes show 0 | Initialization effect missing | Add stat init effect to CharacterData |
-| AnimBP doesn't work | Wrong AnimBP class | Check AnimBP matches skeleton |
-| Movement speed unchanged | Speed field ignored | Verify field is wired to movement component |
+| Abilities not granted | PawnData not applied | Ensure `Apply` function is called |
+| Attributes show 0 | Initialization effect missing | Add stat init effect to PawnData |
 
 ---
 
 ## Best Practices
 
 ✅ **Do**:
-- Use CharacterData for multiple characters
-- Keep CharacterData organized and named clearly
+- Use PawnData for multiple characters
+- Keep PawnData organized and named clearly
 - Test character swapping thoroughly
 - Validate all references (mesh, AnimBP, AbilitySets)
 - Use this workflow for data-driven design
@@ -272,9 +253,9 @@ Character BeginPlay
 ❌ **Don't**:
 - Overcomplicate simple projects with this workflow
 - Forget to include initialization effects
-- Hardcode character-specific logic in Character BP
+- Hardcode pawn-specific logic in Pawn BP
 - Skip validation of Data Asset references
-- Mix manual setup with CharacterData (pick one approach)
+- Mix manual setup with PawnData (pick one approach)
 
 ---
 
