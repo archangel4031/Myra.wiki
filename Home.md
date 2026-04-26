@@ -2,7 +2,7 @@
 
 **Myra** is a beginner-friendly Unreal Engine 5 plugin that wraps the Gameplay Ability System (GAS) following the architecture patterns of Lyra Starter Game, while keeping everything simpler and easier to learn.
 
-> ⚠️ **Alpha Notice** — Myra is still in active development. APIs may change between versions. Not recommended for production use yet.
+> ⚠️ **Beta Notice** — Myra is still in active development. APIs may change between versions. Not recommended for production use yet.
 
 ---
 
