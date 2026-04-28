@@ -115,5 +115,6 @@ Override in Blueprints to play death animations, trigger ragdoll physics, disabl
 | Virtual Function | When to Override |
 |---|---|
 | `OnAbilitySystemInitialized()` | Called once the ASC avatar is fully set up on both server and client. Good place to bind to attribute change delegates. |
+| `ModifyDamageBeforeApplication(float Damage, const FGameplayTagContainer& DamageTags)` | Override to implement custom damage logic (e.g., reduce shield attribute before health). Return the modified damage amount. |
 | `OnDeath_Implementation()` | Handle death visuals, disable input, etc. |
 | `OnGameplayEffectExecuted_Implementation()` | React to GE execution server-side. |

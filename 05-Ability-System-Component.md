@@ -32,7 +32,23 @@ void RemoveAbilitySet(UMyraAbilitySet* AbilitySet);
 
 Removes everything that was granted by a specific `UMyraAbilitySet`. Use this to un-equip a weapon set at runtime, for example.
 
-This feature can be used to grant and remove ability set on weapon equipment or removal etc.
+### SetGrantedAbilityLevelByClass
+
+```cpp
+UFUNCTION(BlueprintCallable, Category = "Myra|Abilities")
+void SetGrantedAbilityLevelByClass(TSubclassOf<UGameplayAbility> AbilityClass, int32 Level);
+```
+
+Updates the level of all instances of a specific ability class granted via Myra.
+
+### SetGrantedAbilityLevelByAbilityTag
+
+```cpp
+UFUNCTION(BlueprintCallable, Category = "Myra|Abilities")
+void SetGrantedAbilityLevelByAbilityTag(FGameplayTag AbilityTag, int32 Level);
+```
+
+Updates the level of all granted abilities matching the given tag.
 
 ---
 

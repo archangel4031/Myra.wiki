@@ -59,3 +59,4 @@ For single-player or pure AI characters you do **not** need this — set `bUsePl
 | Virtual Function | When to Override |
 |---|---|
 | `OnAbilityActorInfoSet()` | Called once the ASC avatar is assigned (after possession or after PlayerState replication on clients). Use this for post-init work. |
+| `ModifyDamageBeforeApplication(float Damage, const FGameplayTagContainer& DamageTags)` | Override to implement custom damage logic (e.g., reduce shield attribute before health). Return the modified damage amount. |
