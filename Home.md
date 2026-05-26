@@ -13,6 +13,8 @@
 | Installation & setup | [01-Getting Started](01-Getting-Started) |
 | How the pieces fit together | [02-Architecture Overview](02-Architecture-Overview) |
 | Base character class | [03-Myra Character](03-Myra-Character) |
+| Generic non-character pawn | [03b-Myra Pawn](03b-Myra-Pawn) |
+| Shared GAS lifecycle component | [03c-Pawn Ability Component](03c-Pawn-Ability-Component) |
 | Multiplayer player state | [04-Myra Player State](04-Myra-Player-State) |
 | Ability System Component | [05-Ability System Component](05-Ability-System-Component) |
 | Bundling abilities & attributes | [06-Ability Sets](06-Ability-Sets) |
@@ -32,10 +34,10 @@
 | Item | Version |
 |---|---|
 | Unreal Engine | 5.7 |
-| Required Plugins | `GameplayAbilities`, `EnhancedInput`, `ModularGameplay` |
+| Required Plugins | `GameplayAbilities`, `EnhancedInput` |
 
 ---
 
 ## Current Version
 
-See [CHANGELOG](https://github.com/archangel4031/Myra/blob/main/CHANGELOG.md) for the full change history.
+`2.0.0-beta-4` — see [CHANGELOG](https://github.com/archangel4031/Myra/blob/main/CHANGELOG.md) for the full change history.

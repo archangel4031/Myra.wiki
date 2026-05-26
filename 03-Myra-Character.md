@@ -1,120 +1,116 @@
 # Myra Character
 
-`AMyraCharacter` is the base character class for Myra. It implements `IAbilitySystemInterface` and `IGameplayTagAssetInterface`, and supports both multiplayer (ASC on PlayerState) and single-player/AI (ASC on Character) modes via a single toggle.
+`AMyraCharacter` is the Myra base class for **skeletal character avatars** — bipeds, creatures, or anything that extends `ACharacter`. For non-character pawns (vehicles, turrets, drones) see [03b-Myra-Pawn](03b-Myra-Pawn).
 
----
-
-## Setup
-
-1. Create a Blueprint subclass of `AMyraCharacter`.
-2. Choose your ASC location (see below).
-3. Your character comes with a `UMyraPawnExtensionComponent` attached by default — assign your `UMyraPawnData` asset to it.
-
----
-
-## ASC Location Toggle
-
-| Property | Type | Default | Description |
-|---|---|---|---|
-| `bUsePlayerStateASC` | `bool` | `true` | When `true`, the character uses the ASC from `AMyraPlayerState`. Set `false` for single-player or AI. |
-
-### Multiplayer (bUsePlayerStateASC = true)
-
-- The ASC lives on `AMyraPlayerState` and persists across respawns.
-- The Character caches a pointer to that ASC after possession.
-- Your Game Mode must use `AMyraPlayerState` (or a subclass) as its `PlayerStateClass`.
-
-### Single-Player / AI (bUsePlayerStateASC = false)
-
-- The ASC is created and owned by the Character itself.
-- `DefaultAbilitySets` on the character are granted during `BeginPlay`.
-- No `AMyraPlayerState` is required.
-
-> If `bUsePlayerStateASC` is `true` but no compatible `AMyraPlayerState` is found at runtime, Myra automatically falls back to using the character-owned ASC.
-
----
-
-## Configuration Properties
-
-| Property | Type | Condition | Description |
-|---|---|---|---|
-| `DefaultAbilitySets` | `TArray<UMyraAbilitySet*>` | `!bUsePlayerStateASC` | Ability sets granted when the character owns the ASC. |
-| `DefaultAttributeInitEffect` | `TSubclassOf<UGameplayEffect>` | Always | Instant GE that sets initial attribute values. Use only **one** init path per character (this, PawnData, or an AbilitySet init entry). |
-
----
-
-## Attribute Helpers (Blueprint-callable)
-
-| Function | Returns | Notes |
-|---|---|---|
-| `GetHealth()` | `float` | Current Health value |
-| `GetMaxHealth()` | `float` | Current MaxHealth value |
-| `GetHealthPercent()` | `float` | `Health / MaxHealth`, clamped 0–1. Use for health bar widgets. |
-
----
-
-## State Queries
-
-| Function | Returns |
-|---|---|
-| `IsAlive()` | `bool` — `true` if `Health > 0` |
-| `IsDead()` | `bool` — shorthand for `!IsAlive()` |
-
----
-
-## Typed ASC Accessors
-
-| Function | Returns |
-|---|---|
-| `GetAbilitySystemComponent()` | `UAbilitySystemComponent*` — standard interface getter |
-| `GetMyraAbilitySystemComponent()` | `UMyraAbilitySystemComponent*` — typed, Myra-specific |
-| `GetBaseAttributeSet()` | `const UMyraDefaultAttributeSet*` |
-
----
-
-## Events
-
-| Delegate | Parameters | When |
-|---|---|---|
-| `OnDeathEvent` | `AMyraCharacter* DeadCharacter, AActor* Killer` | When Health reaches 0. Fires on server and owning client. |
-| `OnHealthChanged` | `AMyraCharacter* Character, float OldValue, float NewValue` | On any Health change. |
-
-### OnGameplayEffectExecuted (BlueprintNativeEvent)
-
-```cpp
-UFUNCTION(BlueprintNativeEvent, Category = "Myra|Events")
-void OnGameplayEffectExecuted(const FMyraGEExecutedInfo& Info);
-```
-
-Override this in your Character Blueprint to react to any Gameplay Effect execution on this character's ASC. Use `Info.Attribute` to know which attribute was affected, `Info.EffectTags` to identify the effect type, and `Info.Instigator` to know who caused it.
-
-> **Note:** This fires **server-side only**. For client-side UI, bind to `OnHealthChanged` or the ASC's `OnAttributeChanged` delegate instead.
-
-### OnDeath (BlueprintNativeEvent)
-
-```cpp
-UFUNCTION(BlueprintNativeEvent, Category = "Myra|Events")
-void OnDeath(AActor* Killer);
-```
-
-Override in Blueprints to play death animations, trigger ragdoll physics, disable collision, etc.
+Both `AMyraCharacter` and `AMyraPawn` implement `IMyraPawnAvatarInterface` and own the same three-component setup, so the GAS lifecycle is identical for both.
 
 ---
 
 ## Components
 
-| Component | Type | Description |
+Every `AMyraCharacter` is created with three components in its constructor:
+
+| Component | Property Name | Purpose |
 |---|---|---|
-| `PawnExtensionComponent` | `UMyraPawnExtensionComponent` | Handles PawnData application and Enhanced Input ability binding. Always present. |
-| `OwnedAbilitySystemComponent` | `UMyraAbilitySystemComponent` | The character-owned ASC. Created even in PlayerState mode but only used as the active ASC when `bUsePlayerStateASC` is `false`. |
+| `UMyraAbilitySystemComponent` | `OwnedAbilitySystemComponent` | The pawn's own ASC. Disabled (non-replicated) when using PlayerState ASC. |
+| `UMyraPawnAbilityComponent` | `PawnAbilityComponent` | Handles all GAS lifecycle events: init, possess, unpossess, death, attribute callbacks. |
+| `UMyraPawnExtensionComponent` | `PawnExtensionComponent` | Applies `PawnData`, binds Enhanced Input ability actions. |
 
 ---
 
-## Override Points
+## Resolving the Active ASC
 
-| Virtual Function | When to Override |
+The active ASC at runtime is always accessed through `UMyraPawnAbilityComponent::GetMyraAbilitySystemComponent()`. Do **not** use `OwnedAbilitySystemComponent` directly — it may not be the active ASC when `bUsePlayerStateASC = true`.
+
+```cpp
+// Preferred — works regardless of ASC location
+UMyraAbilitySystemComponent* ASC = Character->GetMyraAbilitySystemComponent();
+```
+
+---
+
+## Overridable Blueprint Events
+
+| Function | When it fires |
 |---|---|
-| `OnAbilitySystemInitialized()` | Called once the ASC avatar is fully set up on both server and client. Good place to bind to attribute change delegates. |
-| `ModifyDamageBeforeApplication(float Damage, const FGameplayTagContainer& DamageTags)` | Override to implement custom damage logic (e.g., reduce shield attribute before health). Return the modified damage amount. |
-| `OnDeath_Implementation()` | Handle death visuals, disable input, etc. |
-| `OnGameplayEffectExecuted_Implementation()` | React to GE execution server-side. |
+| `OnAbilitySystemInitialized()` | Once GAS init is complete (avatar set, sets granted) |
+| `OnDeath(AActor* Killer)` | When `Myra.State.Dead` tag is applied and Health reaches 0 |
+| `OnGameplayEffectExecuted(Info)` | Each time any GE executes on an attribute (server only) |
+| `ModifyDamageBeforeApplication(InDamage, OutDamage)` | Before raw damage is applied to Health — override to add a Shield |
+
+### Damage Routing with a Shield (Blueprint example)
+
+Override `ModifyDamageBeforeApplication` in your Character Blueprint:
+
+1. Read your Shield attribute value.
+2. Calculate the absorbed amount: `min(Shield, InDamage)`.
+3. Reduce Shield by that amount via a GE or `SetAttributeValue`.
+4. Set `OutDamage = InDamage - Absorbed` and return `true`.
+
+Return `false` (or do not override) to let the full damage hit Health.
+
+---
+
+## Key Properties and Functions
+
+```cpp
+// Health helpers — delegates through PawnAbilityComponent to DefaultAttributeSet
+float GetHealth() const;
+float GetMaxHealth() const;
+float GetHealthPercent() const;   // [0..1], suitable for health bar UI
+bool  IsAlive() const;
+bool  IsDead() const;
+bool  IsUsingPlayerStateAbilitySystem() const;
+
+// Bindable delegates
+FMyraOnPawnDeath         OnDeathEvent;       // Signature: (APawn* DeadPawn, AActor* Killer)
+FMyraOnPawnHealthChanged OnHealthChanged;    // Signature: (APawn* Pawn, float OldValue, float NewValue)
+```
+
+---
+
+## Blueprint Subclass Checklist
+
+1. Reparent your character Blueprint to `AMyraCharacter` (or a C++ subclass of it).
+2. Set **Pawn Data** on `PawnExtensionComponent` — this assigns ability sets, input config, and mapping contexts.
+3. Configure **`bUsePlayerStateASC`** on `PawnAbilityComponent`:
+   - `true` (default) — ASC lives on `AMyraPlayerState`. Set your Game Mode's PlayerState class to `AMyraPlayerState` or a subclass.
+   - `false` — ASC lives on this character. Simpler, fine for single-player or AI.
+4. If using the pawn-owned ASC, optionally populate **`DefaultAbilitySets`** and **`DefaultAttributeInitEffect`** on `PawnAbilityComponent`.
+5. Override `OnDeath` to trigger a death animation, ragdoll, or destruction sequence.
+
+---
+
+## C++ Subclass Minimal Example
+
+```cpp
+UCLASS()
+class AMyGame_Character : public AMyraCharacter
+{
+    GENERATED_BODY()
+
+protected:
+
+    virtual void OnAbilitySystemInitialized() override
+    {
+        Super::OnAbilitySystemInitialized();
+        // Bind additional attribute delegates here if needed
+    }
+
+    virtual void OnDeath_Implementation(AActor* Killer) override
+    {
+        Super::OnDeath_Implementation(Killer); // disables capsule collision + movement
+        // Play death montage, schedule Destroy(), etc.
+    }
+};
+```
+
+---
+
+## Default OnDeath Behaviour
+
+The base `OnDeath_Implementation` in `AMyraCharacter`:
+- Disables the capsule component's collision.
+- Calls `DisableMovement()` and `StopMovementImmediately()` on the `CharacterMovementComponent`.
+
+Override it to add anything on top (ragdoll physics, dissolve material, delayed destroy).

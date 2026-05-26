@@ -1,102 +1,81 @@
 # Pawn Data & Pawn Extension Component
 
-Myra separates **what a pawn can do** (its abilities, attributes, and input bindings) from **the pawn class itself**. This separation is handled by two classes: `UMyraPawnData` and `UMyraPawnExtensionComponent`.
+> **Note (beta-4+):** GAS initialization — granting ability sets, init effects, and attribute callbacks — is now handled exclusively by **`UMyraPawnAbilityComponent`**. `UMyraPawnExtensionComponent` is now responsible only for **PawnData-driven ability grants** (server-side, from the PawnData asset) and **Enhanced Input binding** (adding mapping contexts, binding ability input actions to the ASC).
+>
+> See [03c-Pawn-Ability-Component](03c-Pawn-Ability-Component) for full GAS lifecycle documentation.
 
 ---
 
 ## UMyraPawnData
 
-`UMyraPawnData` is a **Primary Data Asset** that describes the GAS and input configuration for any pawn — a player character, an AI unit, a vehicle, or a turret. Because it is a data asset, you can swap pawn configurations without touching C++ or Blueprints.
-
-### Creating a Pawn Data Asset
-
-1. In the Content Browser, right-click → **Myra → Pawn Data**.
-2. Name the asset (e.g. `DA_PawnData_Player`, `DA_PawnData_EnemyWarrior`).
-3. Fill in the properties below.
+`UMyraPawnData` is a `UPrimaryDataAsset` that stores the configuration for a specific pawn type. Assign it to `UMyraPawnExtensionComponent::PawnData` in your pawn Blueprint's Details panel.
 
 ### Properties
 
 | Property | Type | Description |
 |---|---|---|
-| `AbilitySets` | `TArray<UMyraAbilitySet*>` | Ability sets granted to this pawn when Myra initialises it. These are applied via the Pawn Extension Component once the ASC avatar is ready. |
-| `DefaultAttributeInitEffect` | `TSubclassOf<UGameplayEffect>` | Instant GE that sets starting attribute values. Use only **one** init path per pawn. |
-| `InputConfig` | `UMyraInputConfig*` | Describes native and ability input action-to-tag mappings for this pawn. |
-| `DefaultInputMappings` | `TArray<FMyraInputMappingContext>` | Enhanced Input Mapping Contexts to add for the owning local player when this pawn becomes active. Each entry has a `MappingContext` and a `Priority`. |
+| `AbilitySets` | `TArray<UMyraAbilitySet*>` | Ability sets granted by `UMyraPawnExtensionComponent` when the pawn becomes ready (server only). |
+| `DefaultAttributeInitEffect` | `TSubclassOf<UGameplayEffect>` | GE applied once via `ApplyInitializationEffectOnce` to set starting attribute values. Use only one initialization path per pawn. |
+| `InputConfig` | `UMyraInputConfig*` | Input config mapping Enhanced Input actions to gameplay tags for ability binding. |
+| `DefaultInputMappings` | `TArray<FMyraInputMappingContext>` | Input Mapping Contexts added to the local player's Enhanced Input subsystem when the pawn is locally controlled. |
 
 ---
 
 ## UMyraPawnExtensionComponent
 
-A lightweight `UActorComponent` that lives on `AMyraCharacter`. It is responsible for:
+`UMyraPawnExtensionComponent` is a lightweight actor component. Its two jobs are:
 
-- Applying `PawnData` (granting ability sets, applying the init GE) once the ASC avatar is ready.
-- Binding Enhanced Input ability actions automatically once the local input component is available.
-- Cleanly removing pawn-scoped grants when the pawn is un-possessed or destroyed.
+1. **Applying PawnData** — on the server, once the ASC avatar is ready, grants the ability sets defined in `PawnData` and applies `PawnData->DefaultAttributeInitEffect`.
+2. **Binding Enhanced Input** — on the locally-controlled client, adds mapping contexts and binds ability input actions to the ASC via `UMyraInputComponent::BindAbilityActions`.
 
-### Adding to a Character
-
-`AMyraCharacter` already creates and attaches a `UMyraPawnExtensionComponent` by default — you do not need to add it manually. Just set the `PawnData` property on the component in your Character Blueprint's Details panel.
-
-You can manually add it to any other pawn class that extends `AMyraCharacter`. For example, you could add it to a custom AI unit class, a vehicle, or a turret.
-
-### Configuration
-
-| Property | Type | Description |
-|---|---|---|
-| `PawnData` | `UMyraPawnData*` | The pawn configuration asset to use. Assign your `DA_PawnData_*` asset here. |
-
-### Key Methods (Blueprint-callable)
-
-These are called internally by `AMyraCharacter` in the correct lifecycle order. You only need to call them directly if you are implementing a custom pawn class that does not extend `AMyraCharacter`.
-
-| Method | When to call |
-|---|---|
-| `HandlePlayerStateReplicated()` | When PlayerState replication is confirmed on PlayerState-ASC pawns. |
-| `HandleAvatarSet()` | After `InitAbilityActorInfo` assigns the pawn avatar on the ASC. |
-| `HandleControllerChanged()` | When controller ownership changes on a locally controlled pawn. |
-| `HandlePawnUninitialized()` | When the pawn is un-possessed — removes pawn-scoped grants and input state. |
-| `SetupPlayerInputComponent(UInputComponent*)` | From `SetupPlayerInputComponent` — auto-binds ability input. |
-
-### Static Helper
+### Static Finder
 
 ```cpp
-static UMyraPawnExtensionComponent* FindPawnExtensionComponent(const AActor* Actor);
+UMyraPawnExtensionComponent* Ext =
+    UMyraPawnExtensionComponent::FindPawnExtensionComponent(SomeActor);
 ```
 
-A `BlueprintCallable` / `BlueprintPure` static that finds the component on any actor. Returns `null` if the actor doesn't have one.
+### Lifecycle Callbacks
 
-### Events
+`AMyraCharacter` and `AMyraPawn` call these automatically. The component should not be called directly in most cases.
 
-| Delegate | When |
+| Method | Triggered by |
 |---|---|
-| `OnPawnReadyToInitialize` | Fires once PawnData has been applied and the pawn is fully ready. |
+| `HandlePlayerStateReplicated()` | `UMyraPawnAbilityComponent` after PlayerState ASC resolves |
+| `HandleAvatarSet()` | `UMyraPawnAbilityComponent` after `InitAbilityActorInfo` completes |
+| `HandleControllerChanged()` | Pawn's `SetupPlayerInputComponent` |
+| `HandlePawnUninitialized()` | Pawn unpossession / EndPlay |
+| `SetupPlayerInputComponent(InputComponent)` | Pawn's `SetupPlayerInputComponent` |
 
-### State Query
+### OnPawnReadyToInitialize
 
 ```cpp
-bool IsReadyToInitialize() const;
+UPROPERTY(BlueprintAssignable)
+FMyraOnPawnReadyToInitialize OnPawnReadyToInitialize;
 ```
 
-Returns `true` once PawnData has been applied and the pawn is ready for gameplay.
+Broadcast once when both the ASC avatar is set and PawnData has been applied. Bind to this in Blueprint if you need a reliable "GAS is ready" signal from the pawn itself rather than from `UMyraPawnAbilityComponent::HandleMyraAbilitySystemInitialized`.
 
 ---
 
-## Lifecycle — How PawnData is Applied
+## Typical PawnData Setup
 
-```
-AMyraCharacter::PossessedBy (Server)
-  └─► InitAbilityActorInfo (ASC avatar set)
-        └─► PawnExtensionComponent::HandleAvatarSet()
-              └─► CheckPawnReadyToInitialize()
-                    └─► ApplyPawnData()
-                          ├─► GrantAbilitySet() for each AbilitySet in PawnData
-                          ├─► ApplyInitializationEffectOnce() if DefaultAttributeInitEffect is set
-                          └─► OnPawnReadyToInitialize.Broadcast()
+1. Right-click in the Content Browser → **Myra → Pawn Data** to create a new asset.
+2. Add one or more **Ability Sets** referencing your `UMyraAbilitySet` assets.
+3. Optionally set **Default Attribute Init Effect** (leave blank if the AbilitySet already includes an init effect marked `bTreatAsAttributeInitializationEffect = true`).
+4. Set **Input Config** to your `UMyraInputConfig` asset.
+5. Add one or more **Default Input Mappings** (your `UInputMappingContext` assets with priorities).
+6. Assign the PawnData asset to `PawnExtensionComponent->PawnData` in your Character or Pawn Blueprint.
 
-AMyraCharacter::SetupPlayerInputComponent (Local Client)
-  └─► PawnExtensionComponent::SetupPlayerInputComponent()
-        └─► TryInitializePlayerInput()
-              └─► BindAbilityActions() for each AbilityInputAction in InputConfig
-```
+---
 
-When the pawn is un-possessed (`HandlePawnUninitialized`), all pawn-scoped ability set grants, active effects, attribute sets, and input bindings are removed cleanly, allowing re-initialization on re-possession.
+## Attribute Initialization — One Path Only
+
+Myra guards against applying the same attribute init GE twice via `ApplyInitializationEffectOnce`. Even so, choose only **one** of the following paths per pawn to avoid confusion:
+
+| Path | Where to set it |
+|---|---|
+| Via AbilitySet | Mark `bTreatAsAttributeInitializationEffect = true` on the GE entry inside `UMyraAbilitySet` |
+| Via PawnData | Set `UMyraPawnData::DefaultAttributeInitEffect` |
+| Via PawnAbilityComponent | Set `UMyraPawnAbilityComponent::DefaultAttributeInitEffect` |
+| Via PlayerState AbilitySet | Add a marked GE entry to an AbilitySet in `AMyraPlayerState::DefaultAbilitySets` |
