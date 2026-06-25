@@ -1,115 +1,115 @@
 # Attribute System
 
-Myra uses a layered attribute set hierarchy. All sets inherit from `UMyraBaseAttributeSet`, which handles event broadcasting to the ASC. Project-specific sets are generated with the editor wizard (see [Attribute Set Generator](Attribute-Set-Generator)).
+Myra's attribute system is built on three layers:
+
+1. **`UMyraBaseAttributeSet`** — abstract base that routes `PostAttributeChange` and `PostGameplayEffectExecute` events up to the ASC's Blueprint-visible delegates.
+2. **`UMyraDefaultAttributeSet`** — the built-in Health set, always present on every Myra ASC.
+3. **Generated sets** — custom attribute sets produced by the [Attribute Set Generator](https://github.com/archangel4031/Myra/wiki/09-Attribute-Set-Generator).
 
 ---
 
-## Class Hierarchy
+## `UMyraDefaultAttributeSet`
+
+Automatically created and registered with the ASC in `UMyraAbilitySystemComponent::EnsureDefaultAttributeSet()`, which is called from `InitAbilityActorInfo`.
+
+| Attribute | Type | Replicates | Description |
+| --- | --- | --- | --- |
+| `Health` | `FGameplayAttributeData` | Yes | Current health. Clamped to `[0, MaxHealth]`. |
+| `MaxHealth` | `FGameplayAttributeData` | Yes | Maximum health. Clamped to `>= 1`. |
+| `Damage` | `FGameplayAttributeData` | No | Meta attribute (transient). Applied GEs write to this; `PostGameplayEffectExecute` converts it to Health reduction and zeroes it out. |
+| `Healing` | `FGameplayAttributeData` | No | Meta attribute (transient). Applied GEs write to this; `PostGameplayEffectExecute` converts it to Health increase and zeroes it out. |
+
+---
+
+## Damage & Healing Pipeline
+
+Apply damage by creating a Gameplay Effect that modifies the **Damage** attribute (Add modifier). Apply healing via the **Healing** attribute. `UMyraDefaultAttributeSet::PostGameplayEffectExecute()` handles the rest:
 
 ```
-UAttributeSet  (Engine)
-  └─ UMyraBaseAttributeSet  (Abstract — shared broadcast logic)
-       ├─ UMyraDefaultAttributeSet  (Built-in: Health, MaxHealth, Damage, Healing)
-       └─ UMyraRPGAttributeSet   (Example generated set)
-       └─ <Your generated sets>
+GE applies to Damage attribute
+  └─► PostGameplayEffectExecute fires
+        ├─► Read LocalDamage = GetDamage()
+        ├─► SetDamage(0)          ← zero out meta attribute
+        ├─► ModifyDamageBeforeApplication(LocalDamage)  ← optional shield routing
+        ├─► SetHealth(Health - FinalDamage)
+        └─► If Health <= 0:
+              ├─► SendGameplayEventToActor(Myra.GameEvent.Death)
+              └─► ASC->AddLooseGameplayTag(Myra.State.Dead)
+                    └─► tag count clamped to 1 to prevent repeated death triggers
 ```
 
-**Note:** The `UMyraRPGAttributeSet` will be removed in the future and will only be availabe as a Data Asset. You will need to compile and generate it manually.
+### Custom Damage Routing (Shield)
+
+Override `ModifyDamageBeforeApplication` in a **Blueprint subclass of `UMyraAbilitySystemComponent`** to absorb damage into a secondary attribute (e.g. Shield) before it reaches Health:
+
+1. Read `ShieldAttribute` value.
+2. Calculate absorbed = min(Shield, InDamage).
+3. Reduce Shield by that amount (via `SetAttributeValue` or a GE).
+4. Return `InDamage - absorbed` so only the remainder reaches Health.
 
 ---
 
-## UMyraBaseAttributeSet
+## Death & Respawn
 
-Abstract base that all Myra attribute sets inherit from. It does not declare any gameplay attributes itself — its role is to implement the two key virtual functions and broadcast events to the owning ASC:
+### Death (automatic)
 
-| Virtual Override | What it does |
-|---|---|
-| `PostGameplayEffectExecute` | Called after a GE is applied. Broadcasts `FMyraGEExecutedInfo` to `UMyraAbilitySystemComponent::OnGameplayEffectAttributeExecuted`. |
-| `PostAttributeChange` | Called after any attribute value changes. Broadcasts `FMyraAttributeChangedDelegate` to `UMyraAbilitySystemComponent::OnAttributeChanged`. |
+When `Health <= 0` after `PostGameplayEffectExecute`:
 
-Any attribute set you generate (or write manually) should inherit from `UMyraBaseAttributeSet` so it gets these broadcasts for free.
+1. `Myra.GameEvent.Death` is sent via `SendGameplayEventToActor` — bind gameplay abilities with this as a trigger tag if you need reaction abilities (ragdoll, death animation).
+2. `Myra.State.Dead` is added as a loose tag to the ASC (count clamped to 1).
+3. `UMyraPawnAbilityComponent::HandleDeathTag()` fires → calls `IMyraPawnAvatarInterface::HandleMyraDeath()` → `OnDeath` (Blueprint overrideable on both `AMyraCharacter` and `AMyraPawn`).
+
+The default `OnDeath` implementation disables collision and stops movement.
+
+### Respawn
+
+Call `UMyraPawnAbilityComponent::Respawn()` from the server:
+
+```cpp
+// C++
+PawnAbilityComponent->Respawn();
+
+// Blueprint: "Respawn" node on the Pawn Ability Component reference
+```
+
+This removes `Myra.State.Dead` and applies the component's `RespawnGameplayEffect`. Assign a GE that uses **Override** modifiers to restore Health (and any other attributes) to their maximum values.
 
 ---
 
-## UMyraDefaultAttributeSet
+## `UMyraBaseAttributeSet`
 
-The built-in attribute set. An instance is created automatically on both `AMyraPlayerState` and `AMyraCharacter` (for the character-owned ASC). You should never need to create it manually.
+Every attribute set in Myra (including generated ones) inherits from `UMyraBaseAttributeSet` instead of `UAttributeSet` directly. This base class overrides two virtuals:
 
-### Attributes
+- **`PostAttributeChange`** → calls `UMyraAbilitySystemComponent::NotifyAttributeChanged()` → broadcasts `OnAttributeChanged` to Blueprint.
+- **`PostGameplayEffectExecute`** → calls `UMyraAbilitySystemComponent::NotifyGameplayEffectExecuted()` → broadcasts `OnGameplayEffectAttributeExecuted` to Blueprint (server-only).
 
-| Attribute | Replicated | Description |
-|---|---|---|
-| `Health` | ✅ (`OnRep_Health`) | Current Health. Clamped to `[0, MaxHealth]`. |
-| `MaxHealth` | ✅ (`OnRep_MaxHealth`) | Maximum possible Health. |
-| `Damage` | ❌ (Meta) | Transient meta attribute. Apply a GE that sets `Damage` — `PostGameplayEffectExecute` converts it to health loss then resets it to zero. |
-| `Healing` | ❌ (Meta) | Transient meta attribute. Works the same way as `Damage` but adds Health. |
-
-### Meta Attributes Explained
-
-Meta attributes like `Damage` and `Healing` are never replicated and are always reset to `0` after being processed. The workflow is:
-
-1. Create a Gameplay Effect that **Adds** a value to `Damage` (e.g. `+50`).
-2. Apply that GE to the target's ASC.
-3. `PostGameplayEffectExecute` on `UMyraDefaultAttributeSet` reads the Damage value, subtracts it from `Health` (clamped to `MaxHealth`), then resets `Damage` to `0`.
-4. The `Health` change replicates and `OnAttributeChanged` fires on all clients.
+This means any custom attribute set inheriting from `UMyraBaseAttributeSet` automatically participates in Myra's event system — you don't need to wire anything up manually.
 
 ---
 
 ## Adding Custom Attributes
 
-The recommended workflow is to use the **Attribute Set Generator** wizard rather than writing C++ manually. See [Attribute Set Generator](Attribute-Set-Generator).
+The recommended workflow:
 
-If you prefer to write the C++ yourself:
+1. **Create a `UMyraAttributeDefinition` asset** in the Content Browser (right-click → Myra → Attribute Definition).
+2. Name your attribute set (e.g. "Mana") and add attribute entries.
+3. **Run the Attribute Set Wizard** (Tools → Myra → Attribute Set Wizard).
+4. Select your definition asset and click **Generate Attribute Set**.
+5. Close the editor, run `CleanUEBuild.ps1`, regenerate VS project files, and rebuild.
+6. Add the generated class to a `UMyraAbilitySet`'s **Granted Attribute Sets** array.
 
-1. Create a new class inheriting from `UMyraBaseAttributeSet`.
-2. Declare attributes using the `ATTRIBUTE_ACCESSORS` macro provided by Myra:
-
-```cpp
-#include "AbilitySystem/MyraBaseAttributeSet.h"
-
-UCLASS()
-class MYGAME_API UMyStaminaSet : public UMyraBaseAttributeSet
-{
-    GENERATED_BODY()
-public:
-    UPROPERTY(BlueprintReadOnly, ReplicatedUsing = OnRep_Stamina)
-    FGameplayAttributeData Stamina;
-    ATTRIBUTE_ACCESSORS(UMyStaminaSet, Stamina)
-
-    UPROPERTY(BlueprintReadOnly, ReplicatedUsing = OnRep_MaxStamina)
-    FGameplayAttributeData MaxStamina;
-    ATTRIBUTE_ACCESSORS(UMyStaminaSet, MaxStamina)
-
-protected:
-    UFUNCTION() void OnRep_Stamina(const FGameplayAttributeData& OldValue);
-    UFUNCTION() void OnRep_MaxStamina(const FGameplayAttributeData& OldValue);
-};
-```
-
-3. Add the set's class to a `UMyraAbilitySet` asset's **Granted Attribute Sets** array.
-4. Compile and use the set.
+See [09-Attribute Set Generator](https://github.com/archangel4031/Myra/wiki/09-Attribute-Set-Generator) for full details.
 
 ---
 
-## ATTRIBUTE_ACCESSORS Macro
+## Attribute Initialisation
 
-Myra re-exports the standard GAS accessor macro. For each attribute `X` on class `C`, `ATTRIBUTE_ACCESSORS(C, X)` generates:
+Use exactly **one** initialisation path per pawn to avoid duplicate-application warnings:
 
-| Generated Member | Description |
-|---|---|
-| `GetXAttribute()` | Static `FGameplayAttribute` accessor (for effect modifiers) |
-| `GetX()` | Returns current `float` value |
-| `SetX(float)` | Sets the value directly |
-| `InitX(float)` | Initialises the value (used in init GEs) |
+| Path | When to use |
+| --- | --- |
+| `FMyraAbilitySet_GameplayEffect` with `bTreatAsAttributeInitializationEffect = true` | When all attributes and their init GE are bundled together in one `UMyraAbilitySet` |
+| `UMyraPawnData.DefaultAttributeInitEffect` | When the init GE is per-pawn-type and lives in PawnData |
+| `UMyraPawnAbilityComponent.DefaultAttributeInitEffect` | When the init GE is per-character instance (single-player / AI) |
 
----
-
-## Attribute Initialization
-
-Use a single **Instant Gameplay Effect** with **Override** modifiers to set starting values. Reference it from one of:
-
-- `AMyraCharacter::DefaultAttributeInitEffect`
-- `UMyraPawnData::DefaultAttributeInitEffect`
-- A `UMyraAbilitySet` entry with `bTreatAsAttributeInitializationEffect = true`
-
-> Use **only one** initialization path. Myra's dedup guard prevents double-application, but having multiple paths is confusing.
+All three paths use `ApplyInitializationEffectOnce()` internally, which de-duplicates applications of the same GE class and logs a warning if you accidentally apply it twice.

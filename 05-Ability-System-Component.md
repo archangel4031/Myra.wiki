@@ -1,221 +1,215 @@
-# Ability System Component
+# Ability System Component (`UMyraAbilitySystemComponent`)
 
-`UMyraAbilitySystemComponent` extends UE's `UAbilitySystemComponent` with:
+`UMyraAbilitySystemComponent` extends Unreal's `UAbilitySystemComponent` with:
 
-- Tracked ability set granting and removal.
-- Blueprint-friendly attribute change events.
-- Tag-based input forwarding for ability activation.
-- A guard against duplicate attribute initialization effects.
-- Ability info query helpers (cost, cooldown duration, cooldown remaining) queryable by input tag, cooldown GE granted tag, or cooldown GE asset tag.
+- Duplicate-safe ability set granting and removal
+- Blueprint-friendly attribute value queries
+- Input tag routing for Enhanced Input
+- Ability info queries for UI (cooldowns, costs, granted ability metadata)
+- A customisable damage pipeline hook
+- Blueprint-assignable attribute change and GE execution delegates
 
-Place it on your `AMyraPlayerState` (multiplayer) or `AMyraCharacter` (single-player/AI). You should not need to create it manually — Myra's character and player state classes create it for you.
+In a multiplayer game, one instance lives on `AMyraPlayerState`. In single-player or AI setups, it lives directly on the pawn.
 
 ---
 
-## Ability Set API
+## Ability Set Granting
 
-### GrantAbilitySet
+### `GrantAbilitySet(AbilitySet, SourceObject)`
 
-```cpp
-UFUNCTION(BlueprintCallable, Category = "Myra|Abilities")
-void GrantAbilitySet(UMyraAbilitySet* AbilitySet, UObject* SourceObject = nullptr);
-```
+Grants all abilities, attribute sets, and startup Gameplay Effects defined in a `UMyraAbilitySet` data asset.
 
-Grants all abilities, attribute sets, and startup Gameplay Effects defined in `AbilitySet`. Safe to call multiple times — duplicate sets are silently ignored. Call this server-side only (abilities replicate automatically).
-
-### RemoveAbilitySet
+- Safe to call multiple times — duplicate sets are silently ignored with a warning.
+- **Server-only.** Calling this on a client logs a warning and returns `false`.
+- Returns `true` only when this call actually granted the set.
 
 ```cpp
-UFUNCTION(BlueprintCallable, Category = "Myra|Abilities")
-void RemoveAbilitySet(UMyraAbilitySet* AbilitySet);
+// C++
+AbilitySystemComponent->GrantAbilitySet(MyAbilitySet, this);
+
+// Blueprint: "Grant Ability Set" node on the ASC
 ```
 
-Removes everything that was granted by a specific `UMyraAbilitySet`. Use this to un-equip a weapon set at runtime, for example.
+### `RemoveAbilitySet(AbilitySet)`
 
-### SetGrantedAbilityLevelByClass
+Removes all grants (abilities, attribute sets, effects) that were given by a specific `UMyraAbilitySet`. Useful for weapon equip/unequip patterns.
+
+---
+
+## Granting Individual Abilities with Input Binding
+
+### `GiveAbilityWithInputTag(AbilityClass, Level, InputTag)`
+
+Grants a single ability and registers it with Myra's input routing by storing `InputTag` in the spec's `DynamicSpecSourceTags`.
+
+Use this instead of the built-in **Give Ability** node whenever you want the ability to respond to input via `AbilityInputTagPressed` / `AbilityInputTagReleased` or `ActivateAbilityByTag`.
 
 ```cpp
-UFUNCTION(BlueprintCallable, Category = "Myra|Abilities")
-void SetGrantedAbilityLevelByClass(TSubclassOf<UGameplayAbility> AbilityClass, int32 Level);
+FGameplayAbilitySpecHandle Handle = ASC->GiveAbilityWithInputTag(
+    UMyFireAbility::StaticClass(),
+    1,
+    FGameplayTag::RequestGameplayTag("Myra.Input.Ability.Slot1"));
 ```
 
-Updates the level of all instances of a specific ability class granted via Myra.
+> **Why not the built-in node?** The engine's **Give Ability** node does not populate `DynamicSpecSourceTags`, so Myra's input routing cannot find the ability by tag and activation silently fails.
 
-### SetGrantedAbilityLevelByAbilityTag
+### `SetAbilityInputTag(SpecHandle, NewInputTag)`
 
-```cpp
-UFUNCTION(BlueprintCallable, Category = "Myra|Abilities")
-void SetGrantedAbilityLevelByAbilityTag(FGameplayTag AbilityTag, int32 Level);
-```
+Adds or replaces the input tag on an already-granted ability spec. Use this to fix abilities that were granted via the base engine **Give Ability** node after the fact.
 
-Updates the level of all granted abilities matching the given tag.
+Replaces **all** tags in `DynamicSpecSourceTags` with the new tag. Within Myra, `DynamicSpecSourceTags` is exclusively used for input tags, so this is always safe.
+
+Returns `true` if the spec was found and updated.
+
+### `ClearAbilityInputTag(SpecHandle)`
+
+Removes the input tag from a granted ability spec, disconnecting it from Myra's input routing without revoking the ability itself.
+
+---
+
+## Input Activation
+
+### `AbilityInputTagPressed(InputTag)` (void)
+
+Called by `UMyraInputComponent` on `ETriggerEvent::Started`. Iterates all activatable abilities whose `DynamicSpecSourceTags` contain `InputTag`, calls `AbilitySpecInputPressed` on each, and tries to activate any that are not already active.
+
+> This function returns `void` because Enhanced Input's `BindAction` member-function overload requires a void callback.
+
+### `TryActivateAbilityByInputTag(InputTag)` → `bool`
+
+Same logic as `AbilityInputTagPressed` but returns `true` if at least one ability activated successfully. Use this from Blueprint when you need a result (e.g. in `UMyraInputComponent::ActivateAbilityByTag`).
+
+### `AbilityInputTagReleased(InputTag)` (void)
+
+Called on `ETriggerEvent::Completed` / `ETriggerEvent::Canceled`. Calls `AbilitySpecInputReleased` on all active abilities matching the tag.
+
+---
+
+## Ability Info Queries (for UI)
+
+### `GetGrantedAbilityInfos()` → `TArray<FMyraGrantedAbilityInfo>`
+
+Returns a snapshot of every granted `UMyraGameplayAbility` spec on this ASC. Each `FMyraGrantedAbilityInfo` entry contains:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `AbilityCDO` | `UMyraGameplayAbility*` | Class Default Object — cast to your Blueprint subclass to read Icon, Description, etc. |
+| `InputTag` | `FGameplayTag` | The tag bound to this ability's input slot. Invalid if no binding. |
+| `CooldownEffectClass` | `TSubclassOf<UGameplayEffect>` | The Cooldown GE class; null if no cooldown. |
+| `CostEffectClass` | `TSubclassOf<UGameplayEffect>` | The Cost GE class; null if no cost. |
+| `CooldownGrantedTags` | `FGameplayTagContainer` | Tags applied to the owner while the cooldown is active. |
+| `AbilityLevel` | `int32` | Current granted level. |
+| `SpecHandle` | `FGameplayAbilitySpecHandle` | Live handle for further queries. |
+
+Non-Myra abilities (raw `UGameplayAbility` entries, engine internals) are silently skipped.
+
+### `GetGrantedAbilityCDOByInputTag(InputTag)` → `UMyraGameplayAbility*`
+
+Convenience shortcut — returns the CDO of the first granted ability whose input tag matches, or null if not found.
+
+### `GetAbilityCostByInputTag(InputTag)` → `float`
+
+Returns the flat cost magnitude for the ability bound to `InputTag`. Returns `0` if not found or no cost is set.
+
+### `GetAbilityCooldownDurationByInputTag(InputTag)` → `float`
+
+Returns the total cooldown duration for the ability bound to `InputTag`. Returns `0` if not found or no cooldown is set.
+
+### `GetAbilityCooldownRemainingByInputTag(InputTag)` → `float`
+
+Returns seconds remaining on the cooldown for the ability bound to `InputTag`. Returns `0` if not on cooldown.
+
+---
+
+## Cooldown Queries — by Granted Tag
+
+Cooldown GEs typically grant tags to the owner while they are active (e.g. `Ability.Primary.Cooldown`). These queries find active effects using that mechanism.
+
+### `GetCooldownRemainingByGrantedTag(GrantedTag)` → `float`
+
+Returns seconds remaining on any active effect that grants `GrantedTag` to the owner.
+
+### `GetCooldownRemainingByGrantedTags(GrantedTags)` → `float`
+
+Same, but matches effects that grant **any** tag in the container.
+
+---
+
+## Cooldown Queries — by Asset Tag
+
+Asset tags live on the GE class itself and are **not** applied to the owner. They are exposed as `EffectTags` in `FMyraGEExecutedInfo`.
+
+### `GetCooldownRemainingByAssetTag(AssetTag)` → `float`
+
+Returns seconds remaining on any active effect whose asset tags contain `AssetTag`.
+
+### `GetCooldownRemainingByAssetTags(AssetTags)` → `float`
+
+Same, but matches any tag in the container.
+
+---
+
+## Static GE Magnitude Helpers
+
+### `GetCooldownDurationFromGEClass(CooldownGEClass, AbilityLevel)` → `float`
+
+Returns the static cooldown duration baked into a Cooldown GE class CDO. Returns `-1` if the magnitude is dynamic (`SetByCaller` / `AttributeBased`).
+
+### `GetCostMagnitudeFromGEClass(CostGEClass, Attribute, AbilityLevel)` → `float`
+
+Returns the static cost magnitude for a given attribute from a Cost GE class CDO. Returns `-1` if the magnitude is dynamic.
+
+> `-1` is the sentinel for "dynamic magnitude". Always check for it before displaying in UI.
+
+---
+
+## Ability Level Management
+
+### `SetGrantedAbilityLevelByClass(AbilityClass, NewLevel)` → `int32`
+
+Updates the level of every granted ability spec whose class matches (uses `IsA`, so passing a parent class updates derived abilities too). Returns the number of specs updated.
+
+### `SetGrantedAbilityLevelByAbilityTag(AbilityTag, NewLevel)` → `int32`
+
+Same, but matches specs by the ability's asset tag container. Returns the number of specs updated.
 
 ---
 
 ## Attribute Helpers
 
-| Function | Description |
-|---|---|
-| `GetAttributeValue(FGameplayAttribute)` | Returns the current float value of any attribute. |
-| `HasAttribute(FGameplayAttribute)` | Returns `true` if the attribute exists on this ASC. |
-| `HasAttributeSetOfClass(TSubclassOf<UAttributeSet>)` | Returns `true` if an instance of that exact class is present. |
+### `GetAttributeValue(Attribute)` → `float`
+
+Returns the current value of any attribute by `FGameplayAttribute`. Returns `0` if not found.
+
+### `HasAttribute(Attribute)` → `bool`
+
+Returns `true` if the attribute exists on any attribute set registered with this ASC.
 
 ---
 
-## Effect Helpers
+## Damage Pipeline Hook
 
-| Function | Description |
-|---|---|
-| `ApplyEffectToSelf(TSubclassOf<UGameplayEffect>, float Level)` | Applies a GE to self. Blueprint-friendly wrapper — no handle management needed. |
-| `ApplyInitializationEffectOnce(...)` | Applies a GE exactly once per ASC, guarding against duplicate attribute initialization from multiple code paths (Character, PawnData, AbilitySet). |
-| `RemoveTrackedGameplayEffect(FActiveGameplayEffectHandle)` | Removes a tracked effect and releases any init-effect tracking attached to it. |
+### `ModifyDamageBeforeApplication(InDamage)` → `float` (BlueprintNativeEvent)
 
----
-
-## Input Forwarding
-
-These functions forward input events to matching abilities. Call them from your Enhanced Input bindings (through `UMyraPawnExtensionComponent` — which does this automatically — or manually).
-
-| Function | Description |
-|---|---|
-| `AbilityInputTagPressed(FGameplayTag)` | Forwards a press to all abilities tagged with `InputTag`. Activates them if they are in `OnInputTriggered` mode. |
-| `AbilityInputTagReleased(FGameplayTag)` | Forwards a release to any currently active abilities with that tag. |
-
----
-
-## Ability Info Queries
-
-A set of `BlueprintPure` helpers for reading ability cost and cooldown data from outside
-the ability itself — designed for driving HUD widgets and ability bars without having to
-cast to the ability instance.
-
-All functions are on `UMyraAbilitySystemComponent` and are safe to call from Character,
-PlayerState, or any Widget that holds an ASC reference.
-
----
-
-### Querying by Input Tag
-
-These look up the ability whose spec carries the given input tag
-(set via the Ability Set's input tag field), then read its cost or cooldown.
-
-| Function | Returns | Notes |
-|---|---|---|
-| `GetAbilityCostByInputTag(FGameplayTag)` | `float` | Flat cost magnitude from the ability's Cost GE. Reads the CDO — safe any time after the ability is granted. |
-| `GetAbilityCooldownDurationByInputTag(FGameplayTag)` | `float` | Total cooldown duration from the ability's Cooldown GE. Also reads the CDO. |
-| `GetAbilityCooldownRemainingByInputTag(FGameplayTag)` | `float` | Seconds left on the active cooldown. Uses the live ability instance when available; falls back to a direct ASC query when the ability has never been activated yet. Returns `0` if not on cooldown. |
-
-**Blueprint usage:**
-```
-GetMyraAbilitySystemComponent
-  → GetAbilityCooldownRemainingByInputTag (InputTag = "Input.Ability.Fire")
-```
-
-**C++ usage:**
-```cpp
-UMyraAbilitySystemComponent* ASC = GetMyraAbilitySystemComponent();
-float Cost      = ASC->GetAbilityCostByInputTag(FireTag);
-float Duration  = ASC->GetAbilityCooldownDurationByInputTag(FireTag);
-float Remaining = ASC->GetAbilityCooldownRemainingByInputTag(FireTag);
-```
-
----
-
-### Querying by Cooldown GE Granted Tag
-
-"Granted tags" are the tags a cooldown Gameplay Effect applies to the **owner** while
-it is active. This is the standard GAS cooldown mechanism — the same tags
-`GetCooldownTags()` returns on `UMyraGameplayAbility`.
-
-Use these when you know the tag the cooldown GE stamps onto the character
-(e.g. `Cooldown.Ability.Fire`).
-
-| Function | Returns | Notes |
-|---|---|---|
-| `GetCooldownRemainingByGrantedTag(FGameplayTag)` | `float` | Seconds remaining on any active GE that grants this tag to the owner. |
-| `GetCooldownRemainingByGrantedTags(FGameplayTagContainer)` | `float` | Same, but matches effects that grant **any** tag in the container. Useful when matching a whole cooldown tag family. |
-
-> **When to use:** If your cooldown GE has `Cooldown.Ability.Fire` in its **Granted Tags**
-> container (the tags it applies to the character), use this family.
-
----
-
-### Querying by Cooldown GE Asset Tag
-
-"Asset tags" live on the **Gameplay Effect class** itself (the Asset Tags container in the
-GE details panel). They are not applied to the owner — they identify the effect by type.
-These are the same tags carried in `FMyraGEExecutedInfo.EffectTags`.
-
-Use these when you tag your GE for identification but don't want to pollute the character's
-tag container with cooldown tags.
-
-| Function | Returns | Notes |
-|---|---|---|
-| `GetCooldownRemainingByAssetTag(FGameplayTag)` | `float` | Seconds remaining on any active GE whose asset tags contain this tag. |
-| `GetCooldownRemainingByAssetTags(FGameplayTagContainer)` | `float` | Same, but matches effects containing **any** tag in the container. |
-
-> **When to use:** If your cooldown GE has `Cooldown.Ability.Fire` in its **Asset Tags**
-> container (the GE's own identity tags, not what it grants), use this family.
-
----
-
-### Choosing the right query
-
-| I know… | Use |
-|---|---|
-| The input action tag (e.g. `Input.Ability.Fire`) | `GetAbilityCooldown…ByInputTag` |
-| The tag the cooldown GE **grants to the character** while active | `GetCooldownRemainingByGrantedTag` |
-| The tag on the cooldown GE class itself (Asset Tags) | `GetCooldownRemainingByAssetTag` |
-
-Many setups tag the cooldown GE in **both** containers with the same tag — in that case
-any of the three families will work. The granted-tag variant is the most reliable since
-it mirrors what the GAS cooldown system checks internally.
-
----
-
-## Events (BlueprintAssignable)
-
-### OnAttributeChanged
+Called inside `PostGameplayEffectExecute` after the Damage meta-attribute is consumed but **before** it is applied to Health. Override this in a Blueprint subclass of `UMyraAbilitySystemComponent` to implement custom damage routing (e.g. a Shield that absorbs damage first).
 
 ```
-Delegate: FMyraAttributeChangedDelegate
-Params:   FGameplayAttribute Attribute, float OldValue, float NewValue
+Override flow:
+  PostGameplayEffectExecute detects Damage attribute
+    └─► ModifyDamageBeforeApplication(RawDamage)  ← override here
+          └─► Return remainder after Shield absorption
+    └─► SetHealth(Health - remainder)
 ```
 
-Fires whenever **any attribute** on this ASC changes, including after replication on clients. This is the correct signal to update health bars, mana bars, and other UI elements.
-
-### OnGameplayEffectAttributeExecuted
-
-```
-Delegate: FMyraGEExecutedDelegate
-Params:   const FMyraGEExecutedInfo& Info
-```
-
-Fires on the **server** each time a Gameplay Effect executes on an attribute. Carries the full execution context. Use this for server-side game logic reactions (e.g., detecting damage type from tags, spawning VFX via RPCs). **Do not drive client UI from this delegate** — use `OnAttributeChanged` instead.
+The default implementation is a passthrough that returns `InDamage` unchanged.
 
 ---
 
-## FMyraGEExecutedInfo
+## Events
 
-The payload delivered by `OnGameplayEffectAttributeExecuted`:
+| Delegate | Signature | When it fires |
+| --- | --- | --- |
+| `OnAttributeChanged` | `(FGameplayAttribute, float OldValue, float NewValue)` | After any attribute changes (post-replication on clients). Bind UI here. |
+| `OnGameplayEffectAttributeExecuted` | `(const FMyraGEExecutedInfo& Info)` | Server-only; fired each time a GE executes on an attribute. Carries full context. |
 
-| Field | Type | Description |
-|---|---|---|
-| `Attribute` | `FGameplayAttribute` | Which attribute the GE targeted |
-| `NewValue` | `float` | Attribute value after processing. Note: meta attributes (Damage, Healing) are zeroed out after conversion — use `Magnitude` for those. |
-| `Magnitude` | `float` | Raw magnitude the GE applied. Always meaningful. |
-| `Instigator` | `AActor*` | Actor whose ASC sourced the effect (e.g. the attacker). |
-| `EffectCauser` | `AActor*` | Physical actor that caused the hit (e.g. projectile). May equal `Instigator`. |
-| `EffectTags` | `FGameplayTagContainer` | Asset tags defined on the Gameplay Effect class. Use these to identify effect type without hard-coding attribute names. |
-
----
-
-## Internal Details
-
-The ASC tracks granted sets in three internal maps keyed by `UMyraAbilitySet*`:
-
-- `GrantedAbilityHandles` — `FGameplayAbilitySpecHandle` arrays per set
-- `GrantedEffectHandles` — `FActiveGameplayEffectHandle` arrays per set
-- `GrantedAttributeSetHandles` — weak pointers to spawned `UAttributeSet` instances per set
-
-These are used by `RemoveAbilitySet()` to cleanly tear down everything a set granted.
+See [14-Events Reference](https://github.com/archangel4031/Myra/wiki/14-Events-Reference) for full delegate details.

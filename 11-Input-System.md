@@ -1,133 +1,126 @@
 # Input System
 
-Myra bridges **Unreal's Enhanced Input system** and the **Gameplay Ability System** using Gameplay Tags. Each input action maps to a tag; that tag is forwarded to the ASC, which activates any ability that was granted with a matching `InputTag`.
+Myra connects Enhanced Input actions to GAS ability activation through **input tags** — `FGameplayTag` values stored in each ability spec's `DynamicSpecSourceTags`. When a button is pressed, Myra finds all specs with a matching tag and activates them.
 
 ---
 
-## Overview
+## How It Works
 
 ```
-Enhanced Input Action (button press)
-        │
-        ▼
-  UMyraInputConfig
-  (maps Action → GameplayTag)
-        │
-        ▼
-  UMyraInputComponent / UMyraPawnExtensionComponent
-  (binds actions at runtime from InputConfig)
-        │
-        ▼
-  UMyraAbilitySystemComponent::AbilityInputTagPressed(Tag)
-        │
-        ▼
-  Ability whose DynamicSpecSourceTags contain that Tag
-  → TryActivateAbility()
+InputMappingContext (in UMyraPawnData)
+  └─► UMyraInputConfig (maps UInputAction → FGameplayTag)
+        └─► UMyraInputComponent::BindAbilityActions()
+              └─► UMyraAbilitySystemComponent::AbilityInputTagPressed(Tag)
+                    └─► Finds specs whose DynamicSpecSourceTags.HasTagExact(Tag)
+                          └─► TryActivateAbility(Handle)
+```
+
+The `DynamicSpecSourceTags` field is Myra's input routing contract. Any ability granted without a tag in that field will silently fail to respond to input.
+
+---
+
+## Granting Abilities with Input Binding
+
+### Via `UMyraAbilitySet` (recommended)
+
+Set the `InputTag` field on each `FMyraAbilitySet_GameplayAbility` entry in your `UMyraAbilitySet` data asset. `UMyraAbilitySet::GiveToAbilitySystem()` populates `DynamicSpecSourceTags` automatically.
+
+### Via `GiveAbilityWithInputTag` (C++ / Blueprint)
+
+When granting abilities individually, use `UMyraAbilitySystemComponent::GiveAbilityWithInputTag()` instead of the engine's built-in **Give Ability** node:
+
+```cpp
+FGameplayAbilitySpecHandle Handle = ASC->GiveAbilityWithInputTag(
+    UMyFireAbility::StaticClass(),
+    /*Level=*/ 1,
+    FGameplayTag::RequestGameplayTag("Myra.Input.Ability.Slot1"));
+```
+
+> **Why not the built-in Give Ability node?** The engine's `UAbilitySystemComponent::GiveAbility()` does not populate `DynamicSpecSourceTags`. Myra has no way to route input to an ability that has no tag in that container.
+
+### Fixing abilities granted via the built-in node
+
+If you already used the engine's node, you can retrofit an input tag using `SetAbilityInputTag`:
+
+```cpp
+// SpecHandle comes from the return value of the Give Ability node / GiveAbility()
+ASC->SetAbilityInputTag(SpecHandle, FGameplayTag::RequestGameplayTag("Myra.Input.Ability.Slot2"));
+```
+
+To remove an input binding without revoking the ability:
+
+```cpp
+ASC->ClearAbilityInputTag(SpecHandle);
 ```
 
 ---
 
 ## UMyraInputConfig
 
-A **Data Asset** that maps Enhanced Input `UInputAction` assets to Gameplay Tags. Split into two categories:
+A `UMyraInputConfig` data asset maps `UInputAction` assets to `FGameplayTag` values. It has two arrays:
 
 | Array | Purpose |
-|---|---|
-| `NativeInputActions` | Actions handled by pawn / controller code (e.g. Move, Look, Jump). Bound with `BindNativeAction` from character C++. |
-| `AbilityInputActions` | Actions that forward their tag to the Ability System. Bound automatically by `UMyraPawnExtensionComponent`. |
+| --- | --- |
+| `NativeInputActions` | Actions handled by pawn/controller code (Move, Look, Jump, etc.) |
+| `AbilityInputActions` | Actions forwarded to the GAS via `AbilityInputTagPressed` / `AbilityInputTagReleased` |
 
-### Creating an Input Config Asset
-
-1. In the Content Browser, right-click → **Myra → Input Config**.
-2. Name the asset (e.g. `DA_InputConfig_Player`).
-3. For each Enhanced Input action asset, add an entry to the appropriate array and assign the corresponding Gameplay Tag.
-
-### Example Entries
-
-| Input Action | Tag | Category |
-|---|---|---|
-| `IA_Move` | `Myra.Input.Native.Move` | Native |
-| `IA_Look` | `Myra.Input.Native.Look` | Native |
-| `IA_Jump` | `Myra.Input.Ability.Slot3` | Ability |
-| `IA_PrimaryAttack` | `Myra.Input.Ability.Slot1` | Ability |
-
-### Helper Functions
-
-```cpp
-const UInputAction* FindNativeInputActionForTag(const FGameplayTag& InputTag, bool bLogIfNotFound) const;
-const UInputAction* FindAbilityInputActionForTag(const FGameplayTag& InputTag, bool bLogIfNotFound) const;
-```
+Reference your `UMyraInputConfig` from a `UMyraPawnData` asset. `UMyraPawnExtensionComponent` will bind all ability actions automatically when the pawn is possessed.
 
 ---
 
 ## UMyraInputComponent
 
-A thin wrapper around `UEnhancedInputComponent`. You can set it as the project's default input component class, but using it is optional — the static helpers work with a regular `UEnhancedInputComponent` too.
+`UMyraInputComponent` is a thin subclass of `UEnhancedInputComponent` that provides two sets of helpers:
 
-### Static Helpers (Blueprint-callable)
+### Static helpers (usable from any input component)
+
+**`BindAbilityActions(InputComponent, InputConfig, ASC, OutBindHandles)`**
+
+Iterates all `AbilityInputActions` in the config and binds:
+- `ETriggerEvent::Started` → `AbilityInputTagPressed`
+- `ETriggerEvent::Completed` → `AbilityInputTagReleased`
+- `ETriggerEvent::Canceled` → `AbilityInputTagReleased`
+
+Called automatically by `UMyraPawnExtensionComponent` — you don't need to call this manually if you use `UMyraPawnData`.
+
+**`ActivateAbilityByTag(ASC, InputTag)`** → `bool`
+
+Blueprint-callable. Tries to activate abilities matching `InputTag` and returns `true` if any succeeded.
+
+**`ReleaseAbilityByTag(ASC, InputTag)`**
+
+Blueprint-callable. Signals input-released to active abilities matching `InputTag`.
+
+### Template helper (C++ only)
+
+**`BindNativeAction<UserClass, FuncType>(...)`**
+
+Binds a native (non-ability) input action from the config to any member function:
 
 ```cpp
-static void ActivateAbilityByTag(UMyraAbilitySystemComponent* ASC, FGameplayTag InputTag);
-static void ReleaseAbilityByTag(UMyraAbilitySystemComponent* ASC, FGameplayTag InputTag);
+UMyraInputComponent::BindNativeAction(
+    InputComponent,
+    InputConfig,
+    FGameplayTag::RequestGameplayTag("Myra.Input.Move"),
+    ETriggerEvent::Triggered,
+    this,
+    &AMyPlayerCharacter::HandleMove);
 ```
-
-Call these from any Blueprint input event to manually forward press / release to the ASC.
-
-### BindAbilityActions (C++ static)
-
-```cpp
-static void BindAbilityActions(
-    UEnhancedInputComponent* InputComponent,
-    const UMyraInputConfig* InputConfig,
-    UMyraAbilitySystemComponent* ASC,
-    TArray<uint32>& OutBindHandles);
-```
-
-Iterates all `AbilityInputActions` in `InputConfig`, binds each action's Started and Completed/Canceled triggers to `AbilityInputTagPressed` / `AbilityInputTagReleased` on the ASC. The returned handle array is used later to remove the bindings.
-
-### BindNativeAction (C++ template)
-
-```cpp
-template <class UserClass, typename FuncType>
-static bool BindNativeAction(
-    UEnhancedInputComponent* InputComponent,
-    const UMyraInputConfig* InputConfig,
-    const FGameplayTag& InputTag,
-    ETriggerEvent TriggerEvent,
-    UserClass* Object,
-    FuncType Func,
-    bool bLogIfNotFound = true);
-```
-
-Looks up the native action for `InputTag` and binds it to `Object->Func`. Returns `false` if the tag is not found in `InputConfig`.
 
 ---
 
-## Automatic Binding via PawnExtensionComponent
+## Input Mapping Contexts
 
-In the normal Myra workflow you do **not** call `BindAbilityActions` manually. `UMyraPawnExtensionComponent::SetupPlayerInputComponent` does it for you using the `InputConfig` from `UMyraPawnData`.
-
-The bindings are removed and re-applied cleanly on un-possession and re-possession.
+Add `UInputMappingContext` assets to the `DefaultInputMappings` array on your `UMyraPawnData`. `UMyraPawnExtensionComponent` registers them with `UEnhancedInputLocalPlayerSubsystem` when the pawn becomes locally controlled, and removes them when the pawn is uninitialised.
 
 ---
 
-## Built-in Input Tags
+## Bind Order
 
-Myra pre-declares these native Gameplay Tags for ability slots and common actions:
+`UMyraPawnExtensionComponent::TryInitializePlayerInput()` runs input setup when **all** of these are true:
 
-| Tag | Purpose |
-|---|---|
-| `Myra.Input.Ability.Slot1` | Primary attack / ability slot 1 |
-| `Myra.Input.Ability.Slot2` | Secondary attack / ability slot 2 |
-| `Myra.Input.Ability.Slot3` | Ultimate / ability slot 3 |
-| `Myra.Input.Ability.Slot4` | Ability slot 4 |
-| `Myra.Input.Ability.Confirm` | Confirm an ability target (e.g. confirm AoE placement) |
-| `Myra.Input.Ability.Cancel` | Cancel an ability mid-execution |
+1. `bPawnReadyToInitialize` is set (avatar is ready and ASC is resolved).
+2. The pawn is locally controlled.
+3. A `UPlayerController` with a valid `ULocalPlayer` is available.
 
-You are not required to use these tags — they are provided as a convenient starting point. Any custom `FGameplayTag` works as an ability input tag.
-
----
-
-## Input Config Assignment
-
-Assign your `UMyraInputConfig` asset to the `InputConfig` field on your `UMyraPawnData` asset. The Pawn Extension Component will pick it up automatically.
+This means input binding happens correctly even if `SetupPlayerInputComponent` is called before the ASC is ready.

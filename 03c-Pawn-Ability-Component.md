@@ -1,120 +1,113 @@
-# Pawn Ability Component
+# Pawn Ability Component (`UMyraPawnAbilityComponent`)
 
-`UMyraPawnAbilityComponent` is the shared GAS lifecycle component added to every Myra pawn avatar in **beta-4**. It replaces the character-specific init logic that previously lived directly in `AMyraCharacter`, allowing both `AMyraCharacter` and `AMyraPawn` to share exactly the same initialization path.
+`UMyraPawnAbilityComponent` is the shared GAS bootstrap and state component used by both `AMyraCharacter` and `AMyraPawn`. It lives on the pawn avatar and is responsible for:
 
----
+- Resolving which ASC to use (PlayerState ASC or the pawn's own ASC)
+- Calling `InitAbilityActorInfo` at the right time on both server and client
+- Granting default ability sets and applying attribute init effects
+- Binding attribute change callbacks and the death tag listener
+- Driving the unified death and respawn pipeline
 
-## Responsibilities
-
-- Detecting which ASC to use (PlayerState or pawn-owned) and calling `InitAbilityActorInfo`.
-- Granting default ability sets on the server.
-- Applying the default attribute initialization effect (dedup-safe via `ApplyInitializationEffectOnce`).
-- Binding attribute change delegates (Health value, Death tag, GE executed).
-- Notifying the owning avatar through `IMyraPawnAvatarInterface` callbacks.
-- Routing the `ModifyDamageBeforeApplication` call to the avatar Blueprint.
+Neither `AMyraCharacter` nor `AMyraPawn` contain GAS logic directly — they forward their lifecycle events (`BeginPlay`, `PossessedBy`, `OnRep_PlayerState`, `EndPlay`) to this component.
 
 ---
 
-## Key Properties
+## Configuration Properties
 
-| Property | Default | Description |
-|---|---|---|
-| `bUsePlayerStateASC` | `true` | If true, resolves and uses the PlayerState's ASC. Recommended for multiplayer. |
-| `DefaultAbilitySets` | empty | Ability sets granted when `bUsePlayerStateASC = false` and the pawn owns the active ASC. |
-| `DefaultAttributeInitEffect` | null | GE applied once on init to set starting attribute values. Only used when the pawn owns the active ASC. |
-
-> **Tip:** When `bUsePlayerStateASC = true`, attribute initialization should be done through `AMyraPlayerState::DefaultAbilitySets` or `UMyraPawnExtensionComponent`'s PawnData, not through `DefaultAttributeInitEffect` on this component.
-
----
-
-## Lifecycle Hook Methods
-
-`AMyraCharacter` and `AMyraPawn` call these automatically. You only need to call them manually if building a fully custom pawn class.
-
-| Method | Call it from |
-|---|---|
-| `HandlePawnBeginPlay()` | `BeginPlay()` |
-| `HandlePawnPossessed(Controller)` | `PossessedBy()` |
-| `HandlePawnUnpossessed()` | `UnPossessed()` |
-| `HandlePawnPlayerStateReplicated()` | `OnRep_PlayerState()` |
-| `HandlePawnEndPlay()` | `EndPlay()` |
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `bUsePlayerStateASC` | `bool` | `true` | If true, the active ASC is taken from `AMyraPlayerState`. Set to `false` for single-player or AI. |
+| `DefaultAbilitySets` | `TArray<UMyraAbilitySet*>` | empty | Granted when this pawn initialises its **own** ASC. Ignored when `bUsePlayerStateASC = true`. |
+| `DefaultAttributeInitEffect` | `TSubclassOf<UGameplayEffect>` | null | Attribute init GE applied on init when the pawn owns the active ASC. |
+| `RespawnGameplayEffect` | `TSubclassOf<UGameplayEffect>` | null | GE applied by `Respawn()` to restore attributes (e.g. full Health). |
 
 ---
 
-## Attribute Convenience Getters
+## ASC Resolution
+
+When `bUsePlayerStateASC = true` (the default for multiplayer), the component:
+
+1. Waits for a valid `AMyraPlayerState` to be available.
+2. Calls `ResolvedAbilitySystemComponent = PlayerState->GetMyraAbilitySystemComponent()`.
+3. Calls `InitAbilityActorInfo(PlayerState, Pawn)`.
+4. On the server, calls `PlayerState->GrantDefaultAbilitySets()`.
+
+When `bUsePlayerStateASC = false` (single-player / AI):
+
+1. Uses the `UMyraAbilitySystemComponent` found directly on the pawn owner.
+2. Calls `InitAbilityActorInfo(Pawn, Pawn)`.
+3. On the server, grants `DefaultAbilitySets` defined on this component.
+
+In both cases, `FinalizeAbilitySystemInitialization()` applies the attribute init effect and binds all attribute change callbacks.
+
+---
+
+## Lifecycle Hooks
+
+These are called by the owning `AMyraCharacter` or `AMyraPawn` — you should not normally call them yourself.
+
+| Method | Called from | What it does |
+| --- | --- | --- |
+| `HandlePawnBeginPlay()` | `BeginPlay` | Disables replication on the owned ASC if using PlayerState ASC; runs init for non-PlayerState ASC. |
+| `HandlePawnPossessed(Controller)` | `PossessedBy` | Triggers `InitAbilitySystemForPlayerState()` on the server. |
+| `HandlePawnUnpossessed()` | `UnPossessed` | Resets the resolved ASC if it was the PlayerState's. |
+| `HandlePawnPlayerStateReplicated()` | `OnRep_PlayerState` | Client-side trigger to resolve the PlayerState ASC after replication. |
+| `HandlePawnEndPlay()` | `EndPlay` | Clears all ASC callbacks and resets. |
+
+---
+
+## Death & Respawn Pipeline
+
+### Death
+
+Death is triggered automatically when `UMyraDefaultAttributeSet::PostGameplayEffectExecute()` detects Health reaching zero. It:
+
+1. Sends a `Myra.GameEvent.Death` gameplay event to the avatar.
+2. Adds the `Myra.State.Dead` loose tag to the ASC (clamped to count 1).
+
+`UMyraPawnAbilityComponent` listens for the `Myra.State.Dead` tag via `RegisterGameplayTagEvent`. When it fires (`NewCount > 0` and health is 0), `HandleDeathTag()`:
+
+1. Calls `HandlePawnUninitialized()` on `UMyraPawnExtensionComponent` (cleans up input and PawnData grants when using PlayerState ASC).
+2. Calls `IMyraPawnAvatarInterface::HandleMyraDeath()` → `AMyraCharacter::OnDeath` / `AMyraPawn::OnDeath` (Blueprint overrideable).
+
+### Respawn
+
+Call `UMyraPawnAbilityComponent::Respawn()` from Blueprint or C++ on the server:
+
+```cpp
+PawnAbilityComponent->Respawn();
+```
+
+This:
+1. Removes the `Myra.State.Dead` loose tag from the ASC.
+2. Applies `RespawnGameplayEffect` to restore attributes.
+
+> Assign your `RespawnGameplayEffect` in the component's Details panel. It should restore Health (and any other attributes) to their maximum values.
+
+---
+
+## Attribute Accessors
+
+The component exposes convenient typed accessors that forward to the `UMyraDefaultAttributeSet` on the resolved ASC:
 
 ```cpp
 float GetHealth() const;
 float GetMaxHealth() const;
-float GetHealthPercent() const;            // [0..1]
-bool  IsAlive() const;
-bool  IsAbilitySystemInitialized() const;
-bool  IsUsingPlayerStateAbilitySystem() const;
-
-const UMyraDefaultAttributeSet*    GetBaseAttributeSet() const;
-UMyraAbilitySystemComponent*       GetMyraAbilitySystemComponent() const;
+float GetHealthPercent() const;
+bool  IsAlive() const;          // GetHealth() > 0.f
 ```
+
+These are also exposed to Blueprint via `UFUNCTION(BlueprintCallable, BlueprintPure)`.
 
 ---
 
 ## Finding the Component
 
 ```cpp
-// Static helper — works from C++ or Blueprint
-UMyraPawnAbilityComponent* PawnAbilityComp =
+// From any actor
+UMyraPawnAbilityComponent* Comp =
     UMyraPawnAbilityComponent::FindPawnAbilityComponent(SomeActor);
-```
 
----
-
-## IMyraPawnAvatarInterface
-
-`UMyraPawnAbilityComponent` communicates back to the owning pawn by casting it to `IMyraPawnAvatarInterface`. Both `AMyraCharacter` and `AMyraPawn` implement this interface. If you build a fully custom pawn class and want to use this component, implement the interface on your pawn.
-
-| Interface Method called by the component | When |
-|---|---|
-| `HandleMyraAbilitySystemInitialized()` | GAS fully initialized |
-| `HandleMyraAbilitySystemUninitialized()` | Avatar cleared / pawn unpossessed |
-| `HandleMyraHealthChanged(OldValue, NewValue)` | Health attribute value changed |
-| `HandleMyraDeath(Killer)` | `Myra.State.Dead` tag count goes above 0 and Health is 0 |
-| `HandleMyraGameplayEffectExecuted(Info)` | Any GE executed on an attribute (server only) |
-| `ModifyMyraDamageBeforeApplication(InDamage, OutDamage)` | Before raw damage hits Health |
-
----
-
-## Initialization Order — Multiplayer (PlayerState ASC)
-
-```
-BeginPlay
-  └─► HandlePawnBeginPlay()
-        └─► (bUsePlayerStateASC) disables OwnedASC replication, waits for PossessedBy
-
-PossessedBy (server)
-  └─► HandlePawnPossessed()
-        └─► InitAbilitySystemForPlayerState()
-              ├─► Resolves PlayerState ASC
-              ├─► ASC->InitAbilityActorInfo(PlayerState, Pawn)
-              ├─► PlayerState->GrantDefaultAbilitySets()
-              ├─► PawnExtensionComponent->HandleAvatarSet()
-              └─► FinalizeAbilitySystemInitialization()
-                    ├─► ApplyDefaultAttributeInitEffect()
-                    ├─► BindAttributeChangeCallbacks()
-                    └─► Avatar->HandleMyraAbilitySystemInitialized()
-
-OnRep_PlayerState (client)
-  └─► HandlePawnPlayerStateReplicated()
-        └─► InitAbilitySystemForPlayerState()
-              └─► (same as server path, GrantDefaultAbilitySets skipped on client)
-```
-
-## Initialization Order — Single-Player / AI (Owned ASC)
-
-```
-BeginPlay
-  └─► HandlePawnBeginPlay()
-        └─► (!bUsePlayerStateASC) → InitAbilitySystemOwned()
-              ├─► ASC->InitAbilityActorInfo(Pawn, Pawn)
-              ├─► GrantAbilitySet() for each DefaultAbilitySets entry
-              ├─► PawnExtensionComponent->HandleAvatarSet()
-              └─► FinalizeAbilitySystemInitialization()
+// From inside an ability
+UMyraPawnAbilityComponent* Comp = GetMyraPawnAbilityComponent();
 ```

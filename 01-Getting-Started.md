@@ -29,29 +29,24 @@ Myra's `.uplugin` declares these as dependencies, so they should be auto-enabled
 Open **Edit → Project Settings → Plugins → Myra** and review:
 
 | Setting | Recommended value |
-|---|---|
+| --- | --- |
 | Default Replication Mode | `Mixed` (multiplayer) or `Full` (single-player) |
 | Default To Player State ASC | `true` for multiplayer, `false` for single-player / AI |
 | Default Attribute Init Effect | Your `GE_Init` Gameplay Effect class (optional global default) |
 | Dead Tag | `Myra.State.Dead` |
 | Ability Activating Tag | `Myra.State.AbilityActivating` |
 
-See [Developer Settings](Developer-Settings) for a full description of every option.
-
-**NOTE:** These setting are curently not working in the editor. They may be deprecated in the future, as the functionality is moved to Blueprints.
-
-
+See [Developer Settings](https://github.com/archangel4031/Myra/wiki/13-Developer-Settings) for a full description of every option.
 
 ---
 
 ## Minimal Multiplayer Setup Checklist
 
-**NOTE:** Support for multiplayer is limited for now. This plugin is not intended for multiplayer intensive games.
-
 - [ ] Create a **Blueprint subclass** of `AMyraPlayerState`. Add your `UMyraAbilitySet` assets to **Default Ability Sets**.
-- [ ] Create a **Blueprint subclass** of `AMyraCharacter`. Set **bUsePlayerStateASC = true** (default).
+- [ ] Create a **Blueprint subclass** of `AMyraCharacter` (or `AMyraPawn` for non-character avatars).
+- [ ] On the pawn's `UMyraPawnAbilityComponent`, ensure **bUsePlayerStateASC = true** (this is the default).
 - [ ] In your **Game Mode**, set **Player State Class** to your `AMyraPlayerState` subclass.
-- [ ] Create a `UMyraPawnData` data asset and assign it to the **Pawn Data** property on the `UMyraPawnExtensionComponent` found on your character.
+- [ ] Create a `UMyraPawnData` data asset and assign it to the **Pawn Data** property on the `UMyraPawnExtensionComponent` found on your character/pawn.
 - [ ] Create a `UMyraInputConfig` data asset and reference it from your `UMyraPawnData`.
 - [ ] Create an **Instant Gameplay Effect** (`GE_Init`) that initialises attribute values (Override modifiers). Reference it from either `UMyraPawnData` or your `UMyraAbilitySet`.
 
@@ -59,20 +54,20 @@ See [Developer Settings](Developer-Settings) for a full description of every opt
 
 ## Minimal Single-Player / AI Setup Checklist
 
-- [ ] Create a **Blueprint subclass** of `AMyraCharacter`.
-- [ ] Set **bUsePlayerStateASC = false** on your character.
-- [ ] Add `UMyraAbilitySet` assets to the character's **Default Ability Sets** array.
-- [ ] Optionally set **Default Attribute Init Effect** on the character.
-- [ ] YOu can also use `PawnData` to initialise abilities, attributes and input.
+- [ ] Create a **Blueprint subclass** of `AMyraCharacter` (or `AMyraPawn` for non-character avatars).
+- [ ] On the pawn's `UMyraPawnAbilityComponent`, set **bUsePlayerStateASC = false**.
+- [ ] Add `UMyraAbilitySet` assets to the component's **Default Ability Sets** array.
+- [ ] Optionally set **Default Attribute Init Effect** on `UMyraPawnAbilityComponent`.
+- [ ] You can also use `UMyraPawnData` on the `UMyraPawnExtensionComponent` to initialise abilities, attributes, and input.
 
 ---
 
 ## Clean Rebuild
 
-If you encounter compile errors after pulling updates, run the included PowerShell script:
+If you encounter compile errors after pulling updates, run the included PowerShell script from the project root:
 
 ```powershell
 .\CleanUEBuild.ps1
 ```
 
-This removes intermediate build artefacts and forces a full recompile.
+This removes `Binaries`, `Intermediate`, and `DerivedDataCache` folders and forces a full recompile. After running it, regenerate Visual Studio project files from the `.uproject` and rebuild in Visual Studio.
